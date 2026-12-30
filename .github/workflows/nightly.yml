@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   AppImage:
-    if: github.repository == 'darktable-org/darktable' || github.event_name == 'workflow_dispatch'
+    if: github.repository == 'darktable-org/darktable'
     name: Nightly darktable AppImage
     runs-on: ${{ matrix.os }}
     strategy:
@@ -204,7 +204,6 @@ jobs:
           - Release
         msystem:
           - UCRT64
-          - CLANGARM64
         target:
           - skiptest
         generator:
@@ -213,8 +212,6 @@ jobs:
         include:
           - msystem: UCRT64
             os: windows-latest
-          - msystem: CLANGARM64
-            os: windows-11-arm
     defaults:
       run:
         shell: msys2 {0}
@@ -342,7 +339,7 @@ jobs:
           retention-days: 1
 
   macOS:
-    if: github.repository == 'darktable-org/darktable' || github.event_name == 'workflow_dispatch'
+    if: github.repository == 'darktable-org/darktable'
     name: Nightly darktable macOS
     runs-on: ${{ matrix.build.os }}
     strategy:
