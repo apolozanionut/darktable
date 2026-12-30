@@ -3753,7 +3753,8 @@ int process_cl(dt_iop_module_t *self,
                                            CLARG(corr_buf), CLARG(use_corr), CLARG(plane2),
                                            CLARG(ww), CLARG(wh), CLARG(w), CLARG(x0), CLARG(y0),
                                            CLARG(cb_cl), CLARG(mats_cl), CLARG(g->le0),
-                                           CLARG(g->inv_le_step), CLARG(g->couplers_recv_lm));
+                                           CLARG(g->inv_le_step), CLARG(g->couplers_recv_lm),
+                                           CLARG(g->dye_loss), CLARG(g->dye_rate));
     SF_CL_STEP("develop");
     w = ww;
     h = wh;

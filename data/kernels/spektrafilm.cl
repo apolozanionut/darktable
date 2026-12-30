@@ -451,7 +451,8 @@ __kernel void spektrafilm_develop(__global const float4 *lograw, __global const 
                                   const int h, const int sw, const int sx, const int sy,
                                   __global const float *curves,
                                   __constant float *mats, const float le0,
-                                  const float inv_le_step, const int recv_lm)
+                                  const float inv_le_step, const int recv_lm,
+                                  const float dye_loss, const float dye_rate)
 {
   const int x = get_global_id(0), y = get_global_id(1);
   if(x >= w || y >= h) return;
@@ -471,9 +472,16 @@ __kernel void spektrafilm_develop(__global const float4 *lograw, __global const 
       const float Kr = mats[SF_M_LM_RECV + c], cref = mats[SF_M_LM_RECV + 3 + c];
       crv[c] = fp32_div(crv[c] * (Kr + cref), Kr + crv[c]);
     }
-  const float lgv[3] = { lg.x - crv[0], lg.y - crv[1], lg.z - crv[2] };
+  /* dye loss: that share of the inhibitor costs density instead of speed.
+     Twin of sf_sim_develop(); corr is zero without couplers. */
+  const float speed = 1.0f - dye_loss;
+  const float lgv[3] = { lg.x - speed * crv[0], lg.y - speed * crv[1], lg.z - speed * crv[2] };
   float out[3];
-  for(int c = 0; c < 3; c++) out[c] = sf_curve(curves, lgv[c], le0, inv_le_step, c);
+  for(int c = 0; c < 3; c++)
+  {
+    out[c] = sf_curve(curves, lgv[c], le0, inv_le_step, c);
+    if(use_corr && dye_loss > 0.0f) out[c] *= sf_pow10f(-(dye_rate * crv[c]));
+  }
   cmy[k] = (float4)(out[0], out[1], out[2], lg.w);
 }
 

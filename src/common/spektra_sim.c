@@ -79,6 +79,10 @@
    sides; see their comment for why a ULP here is not a ULP by the time it
    reaches the grain sampler. */
 #define SF_POW10F(x) grain_exp2f((x) * 3.321928094887362f)  /* x * log2f(10) */
+/* Density decades lost per unit of arrived inhibitor when all of it acts as dye
+   loss. About the contrast of a color negative, so that a unit costs a similar
+   density whichever way it acts. */
+#define SF_DYE_LOSS_SLOPE 0.6
 #define SF_LOG10F(x) (grain_log2f(x) * 0.3010299956639812f)  /* log2f(x) * log10(2) */
 #define SF_TC_KNEE_T 0.0 /* [gc] InputGamutCompressSpec.knee */
 #define SF_TC_KNEE_L 1.0
@@ -405,6 +409,9 @@ struct sf_sim_t
   double couplers_recv_Kr[3], couplers_recv_cref[3];
   int couplers_donor_lm, couplers_recv_lm; /* donor row -> receiver col, scaled by amount */
   int couplers_active;
+  /* share of the inhibition that costs density instead of speed, negative film
+     only. 0 = the reference model, where it is all speed */
+  double dye_loss;
   double film_dmax[3]; /* max of normalized film curves */
   double film_dmin[3]; /* the SAME curves' own floor (mn); grain's D_ref = 1+dmin
                            must use this, not an independently-sourced value, or
@@ -1323,6 +1330,20 @@ bool sf_pack_film_langmuir(const sf_pack_t *pack,
   const gboolean have_donor = json_read_darray(dc, "langmuir_donor_k_rgb", donor_k, 3);
   const gboolean have_recv = json_read_darray(dc, "langmuir_receiver_k_rgb", receiver_k, 3);
   return have_donor || have_recv;
+}
+
+double sf_pack_film_dye_loss(const sf_pack_t *pack,
+                             const char *film_stock)
+{
+  if(!pack || !pack->film_defaults) return 0.0;
+  JsonObject *db = json_node_get_object(pack->film_defaults);
+  if(!db || !json_object_has_member(db, film_stock)) return 0.0;
+  JsonObject *film = json_object_get_object_member(db, film_stock);
+  if(!film || !json_object_has_member(film, "dir_couplers")) return 0.0;
+  JsonObject *dc = json_object_get_object_member(film, "dir_couplers");
+  if(!dc || !json_object_has_member(dc, "dye_loss")) return 0.0;
+  const double v = json_object_get_double_member(dc, "dye_loss");
+  return isfinite(v) ? CLAMP(v, 0.0, 1.0) : 0.0;
 }
 
 bool sf_pack_film_defaults(const sf_pack_t *pack,
@@ -4128,6 +4149,8 @@ sf_sim_t *sf_sim_build(const sf_pack_t *pack,
     }
     s->couplers_donor_lm = 0;
     s->couplers_recv_lm = 0;
+    /* reversal film keeps its own receiver-side model */
+    s->dye_loss = s->film_positive ? 0.0 : sf_pack_film_dye_loss(pack, film->stock);
     s->coupler_diff_um = SF_COUPLER_BLUR_UM;
     s->coupler_tail_um = 0.0;
     s->coupler_tail_w = 0.0;
@@ -4226,7 +4249,7 @@ sf_sim_t *sf_sim_build(const sf_pack_t *pack,
             if(s->couplers_recv_lm)
               cac = cac * (s->couplers_recv_Kr[m] + s->couplers_recv_cref[m])
                     / (s->couplers_recv_Kr[m] + cac);
-            const double v = film->log_exposure[i] - cac;
+            const double v = film->log_exposure[i] - (1.0 - s->dye_loss) * cac;
             if(v <= prev) ok = 0;
             prev = v;
           }
@@ -4250,6 +4273,7 @@ sf_sim_t *sf_sim_build(const sf_pack_t *pack,
     }
 
     double le_0[SF_NLE][3];
+    double undyed[SF_NLE][3]; /* what the dye loss takes from a neutral, given back */
     for(int i = 0; i < SF_NLE; i++)
       for(int m = 0; m < 3; m++)
       {
@@ -4266,7 +4290,9 @@ sf_sim_t *sf_sim_build(const sf_pack_t *pack,
         if(s->couplers_recv_lm)
           cac = cac * (s->couplers_recv_Kr[m] + s->couplers_recv_cref[m])
                 / (s->couplers_recv_Kr[m] + cac);
-        le_0[i][m] = film->log_exposure[i] - cac;
+        le_0[i][m] = film->log_exposure[i] - (1.0 - s->dye_loss) * cac;
+        undyed[i][m] = s->dye_loss > 0.0
+                           ? pow(10.0, SF_DYE_LOSS_SLOPE * s->dye_loss * cac) : 1.0;
       }
     for(int c = 0; c < 3; c++)
     {
@@ -4274,7 +4300,8 @@ sf_sim_t *sf_sim_build(const sf_pack_t *pack,
       for(int i = 0; i < SF_NLE; i++)
       {
         xp[i] = le_0[i][c];
-        fp[i] = s->film_positive ? -s->curves_norm[i][c] : s->curves_norm[i][c];
+        fp[i] = s->film_positive ? -s->curves_norm[i][c]
+                                 : s->curves_norm[i][c] * undyed[i][c];
       }
       for(int i = 0; i < SF_NLE; i++)
       {
@@ -4858,6 +4885,8 @@ void sf_sim_develop(const sf_sim_t *sim,
 {
   const int use_corr = sim->couplers_active && corr != NULL;
   const float(*curves)[3] = use_corr ? sim->curves_before_f : sim->curves_norm_f;
+  const float dye_loss = use_corr ? (float)sim->dye_loss : 0.0f;
+  const float dye_rate = (float)(SF_DYE_LOSS_SLOPE * sim->dye_loss);
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(darktable.num_openmp_threads) schedule(static)
 #endif
@@ -4874,9 +4903,10 @@ void sf_sim_develop(const sf_sim_t *sim,
       if(cr && sim->couplers_recv_lm)
         crv = crv * ((float)sim->couplers_recv_Kr[c] + (float)sim->couplers_recv_cref[c])
               / ((float)sim->couplers_recv_Kr[c] + crv);
-      const float x = in[c] - crv;
+      const float x = in[c] - (1.0f - dye_loss) * crv;
       out[c] = interp_curve_uniform_f(x, (float)sim->le0,
                                       sim->inv_le_step, curves, c);
+      if(dye_loss > 0.0f) out[c] *= SF_POW10F(-(dye_rate * crv));
     }
   }
 }
@@ -5179,6 +5209,9 @@ sf_sim_gpu_t *sf_sim_gpu_export(const sf_sim_t *s)
   g->coupler_tail_w = (float)s->coupler_tail_w;
   g->couplers_donor_lm = s->couplers_donor_lm;
   g->couplers_recv_lm = s->couplers_recv_lm;
+  /* the same two roundings sf_sim_develop() takes, so both paths agree */
+  g->dye_loss = (float)s->dye_loss;
+  g->dye_rate = (float)(SF_DYE_LOSS_SLOPE * s->dye_loss);
   for(int c = 0; c < 3; c++)
   {
     /* INFINITY-safe: when linear, ship K large enough that the float

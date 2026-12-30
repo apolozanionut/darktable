@@ -218,6 +218,12 @@ bool sf_pack_film_langmuir(const sf_pack_t *pack,
                            double donor_k[3],
                            double receiver_k[3]);
 
+/* Share (0..1) of the DIR inhibition that costs a negative film dye density
+   instead of speed, film_render_defaults[stock].dir_couplers.dye_loss. 0, the
+   reference model, when the pack does not carry it. */
+double sf_pack_film_dye_loss(const sf_pack_t *pack,
+                             const char *film_stock);
+
 bool sf_pack_film_defaults(const sf_pack_t *pack,
                            const char *film_stock,
                            double gamma_samelayer[3],
@@ -302,6 +308,9 @@ typedef struct sf_sim_gpu_t
   int couplers_donor_lm, couplers_recv_lm;
   float couplers_donor_K[3], couplers_donor_Dref[3];
   float couplers_recv_Kr[3], couplers_recv_cref[3];
+  /* dye loss: its share of the inhibition, and the density decades it costs
+     per unit of inhibitor. Both 0 = the reference model */
+  float dye_loss, dye_rate;
   /* per-film grain catalogue data (film_render_defaults[stock].grain in the
      pack): RMS-granularity, uniformity and density floor, replacing the
      earlier one-size-fits-all constants */

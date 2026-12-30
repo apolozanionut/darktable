@@ -795,6 +795,54 @@ static void test_couplers_receiver_langmuir_saturates_the_inhibitor(void **state
   free(sim);
 }
 
+/* Dye loss splits the inhibitor: one share still shifts the exposure, the other
+   scales the density. The numbers are made up for the test. */
+static void test_couplers_dye_loss_splits_the_inhibitor(void **state)
+{
+  TR_STEP("dye loss takes its share from the exposure shift and from the density");
+  const double dmax[3] = { 2.4, 2.2, 2.0 };
+  sf_sim_t *sim = _sim_linear_ramp(dmax);
+  for(int i = 0; i < SF_NLE; i++)
+    for(int c = 0; c < 3; c++) sim->curves_before_f[i][c] = sim->curves_norm_f[i][c];
+
+  const float lograw[3] = { -1.0f, -1.2f, -1.4f };
+  const float corr[3] = { 0.2f, 0.1f, 0.0f };
+  const double share[3] = { 0.0, 0.3, 1.0 };
+  for(int k = 0; k < 3; k++)
+  {
+    sim->dye_loss = share[k];
+    float cmy[3];
+    sf_sim_develop(sim, lograw, corr, cmy, 1, 3, 3);
+    for(int c = 0; c < 3; c++)
+    {
+      const double expected = _ramp_density(lograw[c] - (1.0 - share[k]) * corr[c], dmax[c])
+                              * pow(10.0, -SF_DYE_LOSS_SLOPE * share[k] * corr[c]);
+      TR_DEBUG("share %f channel %d cmy=%e expected=%e", share[k], c, cmy[c], expected);
+      assert_double_close(cmy[c], expected, 1e-5);
+    }
+  }
+  free(sim);
+}
+
+/* a pack without the setting, or with a senseless one, keeps to the range 0..1 */
+static void test_pack_dye_loss_defaults_to_zero(void **state)
+{
+  TR_STEP("the pack's dye loss is optional and clamped");
+  sf_pack_t pack = { 0 };
+  assert_double_close(sf_pack_film_dye_loss(&pack, "a"), 0.0, E);
+  JsonNode *root = json_from_string("{ \"a\": { \"dir_couplers\": { \"dye_loss\": 0.3 } },"
+                                    "  \"b\": { \"dir_couplers\": { \"dye_loss\": 7 } },"
+                                    "  \"c\": { \"dir_couplers\": { } }, \"d\": { } }", NULL);
+  assert_non_null(root);
+  pack.film_defaults = root;
+  assert_double_close(sf_pack_film_dye_loss(&pack, "a"), 0.3, E);
+  assert_double_close(sf_pack_film_dye_loss(&pack, "b"), 1.0, E);
+  assert_double_close(sf_pack_film_dye_loss(&pack, "c"), 0.0, E);
+  assert_double_close(sf_pack_film_dye_loss(&pack, "d"), 0.0, E);
+  assert_double_close(sf_pack_film_dye_loss(&pack, "missing"), 0.0, E);
+  json_node_unref(root);
+}
+
 /*
  * TEST FUNCTIONS: spectral upsampling table declarations
  */
@@ -957,6 +1005,8 @@ int main(int argc,
     cmocka_unit_test(test_couplers_donor_langmuir_saturates_the_silver),
     cmocka_unit_test(test_couplers_correction_shifts_the_developed_density),
     cmocka_unit_test(test_couplers_receiver_langmuir_saturates_the_inhibitor),
+    cmocka_unit_test(test_couplers_dye_loss_splits_the_inhibitor),
+    cmocka_unit_test(test_pack_dye_loss_defaults_to_zero),
     cmocka_unit_test(test_peek_tables_reads_a_format_3_declaration),
     cmocka_unit_test(test_peek_tables_reads_a_format_2_pack),
   };
