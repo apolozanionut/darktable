@@ -149,6 +149,7 @@ const dt_iop_order_entry_t legacy_order[] = {
   { {46.5f }, "filmicrgb", 0},
   { { 46.7f }, "spektrafilm", 0 },
   { { 46.8f }, "dcslook", 0 },
+  { { 46.9f }, "finepixlook", 0 },
   { {47.0f }, "colisa", 0},
   { {48.0f }, "zonesystem", 0},
   { {49.0f }, "tonecurve", 0},
@@ -268,6 +269,7 @@ const dt_iop_order_entry_t v30_order[] = {
   { {46.0f }, "filmicrgb", 0},       // same, upgraded
   { { 46.7f }, "spektrafilm", 0 },
   { { 46.8f }, "dcslook", 0 },
+  { { 46.9f }, "finepixlook", 0 },
   { {36.0f }, "lut3d", 0},           // apply a creative style or film emulation, possibly non-linear
   { {47.0f }, "colisa", 0},          // edit contrast while damaging colour
   { {48.0f }, "tonecurve", 0},       // same
@@ -392,6 +394,7 @@ const dt_iop_order_entry_t v50_order[] = {
   { {46.0f }, "filmicrgb", 0},       // same, upgraded
   { { 46.7f }, "spektrafilm", 0 },
   { { 46.8f }, "dcslook", 0 },
+  { { 46.9f }, "finepixlook", 0 },
   { {36.0f }, "lut3d", 0},           // apply a creative style or film emulation, possibly non-linear
   { {47.0f }, "colisa", 0},          // edit contrast while damaging colour
   { {48.0f }, "tonecurve", 0},       // same
@@ -517,6 +520,7 @@ const dt_iop_order_entry_t v30_jpg_order[] = {
   { { 46.0f }, "filmicrgb", 0 },     // same, upgraded
   { { 46.7f }, "spektrafilm", 0 },
   { { 46.8f }, "dcslook", 0 },
+  { { 46.9f }, "finepixlook", 0 },
   { { 36.0f }, "lut3d", 0 },         // apply a creative style or film emulation, possibly non-linear
   { { 47.0f }, "colisa", 0 },        // edit contrast while damaging colour
   { { 48.0f }, "tonecurve", 0 },     // same
@@ -644,6 +648,7 @@ const dt_iop_order_entry_t v50_jpg_order[] = {
   { { 46.0f }, "filmicrgb", 0 },     // same, upgraded
   { { 46.7f }, "spektrafilm", 0 },
   { { 46.8f }, "dcslook", 0 },
+  { { 46.9f }, "finepixlook", 0 },
   { { 36.0f }, "lut3d", 0 },         // apply a creative style or film emulation, possibly non-linear
   { { 47.0f }, "colisa", 0 },        // edit contrast while damaging colour
   { { 48.0f }, "tonecurve", 0 },     // same
@@ -769,6 +774,7 @@ void dt_ioppr_migrate_legacy_iop_order_list(GList *iop_order_list)
   _insert_before_after(iop_order_list, "filmicrgb", "agx", TRUE);
   _insert_before_after(iop_order_list, "colisa", "spektrafilm", TRUE);
   _insert_before_after(iop_order_list, "colisa", "dcslook", TRUE);
+  _insert_before_after(iop_order_list, "colisa", "finepixlook", TRUE);
   _insert_before_after(iop_order_list, "colorbalancergb", "colorequal", TRUE);
   _insert_before_after(iop_order_list, "highlights", "rasterfile", TRUE);
   _insert_before_after(iop_order_list, "demosaic", "demosaicscale", FALSE);

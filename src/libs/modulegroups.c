@@ -1757,6 +1757,7 @@ void init_presets(dt_lib_module_t *self)
   AM("bilat");
   AM("contrastntexture");
   AM("dcslook");
+  AM("finepixlook");
   AM("filmicrgb");
   AM("levels");
   AM("rgbcurve");
