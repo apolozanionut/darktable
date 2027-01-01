@@ -37,6 +37,7 @@ build/lib/darktable/plugins/introspection_colortransfer.c
 build/lib/darktable/plugins/introspection_colorzones.c
 build/lib/darktable/plugins/introspection_contrastntexture.c
 build/lib/darktable/plugins/introspection_crop.c
+build/lib/darktable/plugins/introspection_dcslook.c
 build/lib/darktable/plugins/introspection_defringe.c
 build/lib/darktable/plugins/introspection_demosaic.c
 build/lib/darktable/plugins/introspection_demosaicscale.c
@@ -311,6 +312,7 @@ src/iop/colortransfer.c
 src/iop/colorzones.c
 src/iop/contrastntexture.c
 src/iop/crop.c
+src/iop/dcslook.c
 src/iop/defringe.c
 src/iop/demosaic.c
 src/iop/demosaicing/amaze.cc
