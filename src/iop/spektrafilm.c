@@ -1960,6 +1960,8 @@ static sf_sim_t *_ensure_sim(dt_iop_spektrafilm_data_t *d,
                                        sf_sim_build's midgray_factor branches */
     sp.m_filter_shift = p->filter_m;
     sp.y_filter_shift = p->filter_y;
+    sp.paper_optics = true; /* color paper as a real glossy print, see
+                               build_paper_optics() in spektra_sim.c */
     sp.couplers_active = (p->couplers_amount > 0.0f);
     sp.couplers_amount = p->couplers_amount;
     sp.grain_rms_scale = p->grain_granularity;

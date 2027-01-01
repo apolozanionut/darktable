@@ -354,6 +354,10 @@ struct sf_profile_t
   sf_curves_model_t curves_model;
 };
 
+/* reflection density of a print by dye density, tabulated */
+#define SF_PAPER_DR_N 1601
+#define SF_PAPER_DR_STEP 0.0025
+
 struct sf_sim_t
 {
   sf_sim_params_t p;
@@ -488,6 +492,11 @@ struct sf_sim_t
   /* scanning (exact spectral path) */
   double scan_chan_density[SF_NWL][3];
   double scan_base_density[SF_NWL];
+  /* glossy paper: light inside the gelatin (see build_paper_optics()) */
+  bool paper_optics;
+  double paper_dr[SF_PAPER_DR_N];   /* reflection density by dye density */
+  double paper_from[SF_NLE][3];     /* dye amount the plain model asks for */
+  double paper_to[SF_NLE][3];       /* dye amount that prints the same gray */
   double illum_view[SF_NWL];
   double cmfs[SF_NWL][3];
   double xyz_norm;
@@ -3156,13 +3165,162 @@ static double interp_finite(const double x,
   return fp[last];
 }
 
+/* ------------------------------------------------------------------------ */
+/* light inside a glossy print                                              */
+/* ------------------------------------------------------------------------ */
+
+/* Data sheets of color papers give the dyes as light passing them once. In a
+   print the light crosses them on the way in and on the way out, and part of
+   it is thrown back at the surface and crosses them again, several times. Weak
+   absorption gains most, so a dye's faint unwanted colors count for more than
+   on the sheet. F. C. Williams and F. R. Clapper, "Multiple internal
+   reflections in photographic color prints", J. Opt. Soc. Am. 43, 595 (1953):
+
+     R = T_surface * Rb * t^(1 + 1/cos(a)) / (1 - Rb * I(t))
+
+   with t the transmittance of the dyes, Rb the reflectance of the paper base,
+   I(t) the light the surface sends back in, summed over all angles, lit at 45
+   degrees and viewed at 0. Only the ratio to white paper is used, so the
+   surface term drops out and the profile's own base density stays. */
+#define SF_GELATIN_N 1.53
+#define SF_PAPER_RB 0.9
+
+/* I(t) for dye density d */
+static double _paper_internal(const double d)
+{
+  enum { N = 400 };
+  double sum = 0.0;
+  for(int i = 0; i < N; i++)
+  {
+    const double th = (i + 0.5) * M_PI_2 / N;
+    const double cos_in = cos(th), sin_out = SF_GELATIN_N * sin(th);
+    double r = 1.0; /* beyond the critical angle everything is sent back */
+    if(sin_out < 1.0)
+    {
+      const double cos_out = sqrt(1.0 - sin_out * sin_out);
+      const double rs = (SF_GELATIN_N * cos_in - cos_out) / (SF_GELATIN_N * cos_in + cos_out);
+      const double rp = (cos_in - SF_GELATIN_N * cos_out) / (cos_in + SF_GELATIN_N * cos_out);
+      r = 0.5 * (rs * rs + rp * rp);
+    }
+    sum += r * sin(2.0 * th) * pow(10.0, -2.0 * d / cos_in);
+  }
+  return sum * M_PI_2 / N;
+}
+
+/* density per unit of dye density from the two straight crossings */
+static double _paper_path(void)
+{
+  const double s = M_SQRT1_2 / SF_GELATIN_N;
+  return 1.0 + 1.0 / sqrt(1.0 - s * s);
+}
+
+/* reflection density above white paper, by dye density */
+static double _paper_reflection_density(const sf_sim_t *s, const double d)
+{
+  if(!isfinite(d)) return d;
+  const double x = d / SF_PAPER_DR_STEP;
+  if(x >= SF_PAPER_DR_N - 1) /* nothing comes back any more: a straight line */
+    return s->paper_dr[SF_PAPER_DR_N - 1]
+           + _paper_path() * (d - (SF_PAPER_DR_N - 1) * SF_PAPER_DR_STEP);
+  const int i = MAX((int)floor(x), 0); /* below 0 the first step is extended */
+  return s->paper_dr[i] + (x - i) * (s->paper_dr[i + 1] - s->paper_dr[i]);
+}
+
+/* light of a print with these dye amounts, as XYZ */
+static void _dyes_to_xyz(const sf_sim_t *s,
+                         const double dye[3],
+                         const bool optics,
+                         double xyz[3])
+{
+  xyz[0] = xyz[1] = xyz[2] = 0.0;
+  for(int l = 0; l < SF_NWL; l++)
+  {
+    double d = 0.0;
+    for(int c = 0; c < 3; c++) d += s->scan_chan_density[l][c] * dye[c];
+    if(optics) d = _paper_reflection_density(s, d);
+    double light = s->illum_view[l] * pow(10.0, -(s->scan_base_density[l] + d));
+    if(!isfinite(light)) light = 0.0;
+    for(int m = 0; m < 3; m++) xyz[m] += light * s->cmfs[l][m];
+  }
+}
+
+/* The paper's curves were made for dyes that simply add, so that a gray prints
+   at the density of the data sheet. With the light path above the same amounts
+   would print too dark. Find, along the gray scale of the paper, the amounts
+   that print the very same gray; every color is then built from those. */
+static void build_paper_optics(sf_sim_t *s, const sf_profile_t *print)
+{
+  const double white = _paper_internal(0.0);
+  for(int i = 0; i < SF_PAPER_DR_N; i++)
+  {
+    const double d = i * SF_PAPER_DR_STEP;
+    s->paper_dr[i] = _paper_path() * d
+                     + log10((1.0 - SF_PAPER_RB * _paper_internal(d))
+                             / (1.0 - SF_PAPER_RB * white));
+  }
+
+  double dye[3] = { 0.0, 0.0, 0.0 };
+  for(int i = 0; i < SF_NLE; i++)
+  {
+    const double *plain = print->density_curves[i];
+    double goal[3];
+    _dyes_to_xyz(s, plain, false, goal);
+    /* Newton on log XYZ, starting from the step before */
+    for(int it = 0; it < 30; it++)
+    {
+      double now[3], jac[9], inv[9], miss[3], step[3];
+      _dyes_to_xyz(s, dye, true, now);
+      for(int m = 0; m < 3; m++) miss[m] = log10(goal[m] / now[m]);
+      if(fabs(miss[0]) + fabs(miss[1]) + fabs(miss[2]) < 1e-10) break;
+      for(int c = 0; c < 3; c++)
+      {
+        double near[3], moved[3] = { dye[0], dye[1], dye[2] };
+        moved[c] += 1e-4;
+        _dyes_to_xyz(s, moved, true, near);
+        for(int m = 0; m < 3; m++) jac[3 * m + c] = log10(near[m] / now[m]) / 1e-4;
+      }
+      if(!mat3_inv(inv, jac)) break;
+      mat3_mulv(step, inv, miss);
+      for(int c = 0; c < 3; c++) dye[c] += CLAMP(step[c], -0.2, 0.2);
+    }
+    for(int c = 0; c < 3; c++)
+    {
+      /* more dye in, more dye out: keeps the table readable both ways */
+      s->paper_from[i][c] = i ? fmax(plain[c], s->paper_from[i - 1][c]) : plain[c];
+      s->paper_to[i][c] = i ? fmax(dye[c], s->paper_to[i - 1][c]) : dye[c];
+    }
+  }
+}
+
+/* dye amount that replaces the plain model's, one dye at a time */
+static double _paper_dye(const sf_sim_t *s, const double v, const int c)
+{
+  if(v <= s->paper_from[0][c]) return s->paper_to[0][c];
+  if(v >= s->paper_from[SF_NLE - 1][c]) return s->paper_to[SF_NLE - 1][c];
+  int lo = 0, hi = SF_NLE - 1;
+  while(hi - lo > 1)
+  {
+    const int mid = (lo + hi) / 2;
+    if(s->paper_from[mid][c] <= v) lo = mid;
+    else hi = mid;
+  }
+  const double w = (v - s->paper_from[lo][c]) / (s->paper_from[hi][c] - s->paper_from[lo][c]);
+  return s->paper_to[lo][c] + w * (s->paper_to[hi][c] - s->paper_to[lo][c]);
+}
+
 /* [st] scanning cmy_to_log_xyz */
 static void cmy_to_log_xyz(const sf_sim_t *s,
                            const double cmy[3],
                            double out[3])
 {
   double xyz[3] = { 0.0, 0.0, 0.0 };
-  for(int l = 0; l < SF_NWL; l++)
+  if(s->paper_optics)
+  {
+    const double dye[3] = { _paper_dye(s, cmy[0], 0), _paper_dye(s, cmy[1], 1),
+                            _paper_dye(s, cmy[2], 2) };
+    _dyes_to_xyz(s, dye, true, xyz);
+  }
+  else for(int l = 0; l < SF_NWL; l++)
   {
     double ds = s->scan_base_density[l];
     for(int c = 0; c < 3; c++) ds += s->scan_chan_density[l][c] * cmy[c];
@@ -4423,6 +4581,12 @@ sf_sim_t *sf_sim_build(const sf_pack_t *pack,
       return NULL;
     }
     memcpy(s->illum_view, illu_view, sizeof(s->illum_view));
+    /* color paper only: a cinema print is looked through, and the sheets of
+       black and white paper already give the density of the finished print */
+    s->paper_optics = p->paper_optics && s->has_print
+                      && sp->support && !strcmp(sp->support, "paper")
+                      && !(sp->channel_model && !strcmp(sp->channel_model, "bw"));
+    if(s->paper_optics) build_paper_optics(s, sp);
     s->xyz_norm = 0.0;
     for(int l = 0; l < SF_NWL; l++) s->xyz_norm += illu_view[l] * pack->cmfs[l][1];
     for(int c = 0; c < 3; c++)

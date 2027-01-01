@@ -843,6 +843,65 @@ static void test_pack_dye_loss_defaults_to_zero(void **state)
   json_node_unref(root);
 }
 
+/* Color paper as a glossy print: made-up bell-shaped dyes, a made-up paper curve.
+   Grays must print as before, colors must not, and the density a dye gives in
+   the print must follow the published formula. */
+static void test_paper_optics_holds_gray(void **state)
+{
+  TR_STEP("light inside the gelatin changes colors and leaves grays alone");
+  sf_sim_t *sim = calloc(1, sizeof(sf_sim_t));
+  sf_profile_t *paper = calloc(1, sizeof(sf_profile_t));
+  assert_non_null(sim);
+  assert_non_null(paper);
+  const double peak[3] = { 640.0, 545.0, 445.0 };
+  sim->xyz_norm = 0.0;
+  for(int l = 0; l < SF_NWL; l++)
+  {
+    const double nm = 380.0 + 5.0 * l;
+    for(int c = 0; c < 3; c++)
+    {
+      sim->scan_chan_density[l][c] = exp(-pow((nm - peak[c]) / 45.0, 2.0)) + 0.05;
+      sim->cmfs[l][c] = exp(-pow((nm - (c == 0 ? 600.0 : c == 1 ? 550.0 : 450.0)) / 40.0, 2.0));
+    }
+    sim->scan_base_density[l] = 0.08;
+    sim->illum_view[l] = 1.0;
+    sim->xyz_norm += sim->cmfs[l][1];
+  }
+  for(int i = 0; i < SF_NLE; i++)
+    for(int c = 0; c < 3; c++)
+      paper->density_curves[i][c] = (2.2 + 0.1 * c) / (1.0 + exp(-(i - 128.0) / 14.0));
+  build_paper_optics(sim, paper);
+
+  /* white stays white, and dense dye ends on the straight line of two crossings */
+  assert_double_close(sim->paper_dr[0], 0.0, 1e-12);
+  for(int i = 1; i < SF_PAPER_DR_N; i++) assert_true(sim->paper_dr[i] > sim->paper_dr[i - 1]);
+  assert_double_close(_paper_reflection_density(sim, 6.0) - _paper_reflection_density(sim, 5.0),
+                      _paper_path(), 1e-9);
+  /* thin dye gains more than thick dye */
+  assert_true(_paper_reflection_density(sim, 0.05) / 0.05
+              > 1.5 * _paper_reflection_density(sim, 1.5) / 1.5);
+
+  double before[3], after[3];
+  for(int i = 0; i < SF_NLE; i += 5)
+  {
+    sim->paper_optics = false;
+    cmy_to_log_xyz(sim, paper->density_curves[i], before);
+    sim->paper_optics = true;
+    cmy_to_log_xyz(sim, paper->density_curves[i], after);
+    for(int m = 0; m < 3; m++) assert_double_close(after[m], before[m], 1e-6);
+  }
+  /* a pure dye picks up its faint unwanted absorption, so its color weakens */
+  const double magenta[3] = { paper->density_curves[0][0], 1.2, paper->density_curves[0][2] };
+  sim->paper_optics = false;
+  cmy_to_log_xyz(sim, magenta, before);
+  sim->paper_optics = true;
+  cmy_to_log_xyz(sim, magenta, after);
+  assert_true(after[0] - after[1] < before[0] - before[1]);
+  assert_true(after[2] - after[1] < before[2] - before[1]);
+  free(paper);
+  free(sim);
+}
+
 /*
  * TEST FUNCTIONS: spectral upsampling table declarations
  */
@@ -1007,6 +1066,7 @@ int main(int argc,
     cmocka_unit_test(test_couplers_receiver_langmuir_saturates_the_inhibitor),
     cmocka_unit_test(test_couplers_dye_loss_splits_the_inhibitor),
     cmocka_unit_test(test_pack_dye_loss_defaults_to_zero),
+    cmocka_unit_test(test_paper_optics_holds_gray),
     cmocka_unit_test(test_peek_tables_reads_a_format_3_declaration),
     cmocka_unit_test(test_peek_tables_reads_a_format_2_pack),
   };

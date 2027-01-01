@@ -582,6 +582,10 @@ typedef struct sf_sim_params_t
 
   /* scanning / output */
   bool scan_film;                  /* false: full negative→print→scan chain */
+  bool paper_optics;               /* false = the reference model. true: light
+                                      crosses the dyes of a color paper several
+                                      times, as in a real glossy print (Williams
+                                      and Clapper 1953). Grays do not change */
   int lut_steps;                   /* 0 = exact spectral per pixel;
                                       >=2 = runtime 3D tables (ref default 17;
                                       33 recommended for production) */
